@@ -99,3 +99,6 @@
 .cm td.num{background:none!important;color:var(--ink)!important;font-size:12px}.cm tr.prec td{height:30px;background:none;font-size:12px}
 .boot{border-top:1px solid var(--line);margin-top:18px;padding-top:16px}.boot button{font-size:12px}.bootplot svg{width:100%;max-width:760px;height:auto;display:block}.bootread{font-size:13px;line-height:1.7}
 @media(max-width:1050px){.mgrid,.sweepcharts{grid-template-columns:1fr}.mrole{border-left:0;padding-left:0;border-top:3px solid var(--green);padding-top:12px}.mlane{grid-template-columns:1fr}}
+.sevimgs{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0 4px}.sevimgs figure{margin:0}
+.sevimgs img{width:100%;height:220px;object-fit:contain;background:var(--bg);border-radius:6px;margin:0}
+.sevimgs figcaption{font-size:11px;color:var(--muted);line-height:1.5;margin-top:4px}

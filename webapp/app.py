@@ -36,7 +36,29 @@ def detector(path):
         detectors[path] = YOLO(str(path))
     return detectors[path]
 
-def classify_severity(im, variant, device):
+def view_boxes(boxes, size):
+    """Map boxes into the 224x224 Resize(256)+CenterCrop(224) view, as src/analyze_final_errors.py does."""
+    w, h = size; k = 256 / min(w, h); W, H = int(w * k), int(h * k)
+    ox, oy = int(round((W - 224) / 2)), int(round((H - 224) / 2))
+    return [[min(224, max(0, v)) for v in (x1 * k - ox, y1 * k - oy, x2 * k - ox, y2 * k - oy)] for x1, y1, x2, y2 in boxes]
+
+def gradcam_overlay(view, cam, boxes):
+    """Heatmap over the classifier's view, YOLO boxes outlined; ratio = attention share inside boxes / their area share."""
+    import numpy as np
+    from matplotlib import colormaps
+    from PIL import ImageDraw
+    heat = Image.fromarray((colormaps['jet'](cam)[:, :, :3] * 255).astype('uint8'))
+    out = Image.blend(view, heat, .45).resize((448, 448), Image.BILINEAR)
+    mask = np.zeros((224, 224))
+    draw = ImageDraw.Draw(out)
+    for x1, y1, x2, y2 in boxes:
+        mask[int(y1):int(math.ceil(y2)), int(x1):int(math.ceil(x2))] = 1
+        draw.rectangle([2 * x1, 2 * y1, 2 * x2, 2 * y2], outline=(255, 255, 255), width=3)
+    inside = mask.mean()
+    ratio = float((cam * mask).sum() / (cam.sum() + 1e-8) / inside) if 0.02 < inside < 0.95 else None  # same rule as the analysis
+    return to_data_url(out, 85), ratio
+
+def classify_severity(im, variant, device, boxes=()):
     import torch
     from torch import nn
     from torchvision import models, transforms
@@ -45,16 +67,28 @@ def classify_severity(im, variant, device):
         net = models.resnet50(weights=None)
         net.fc = nn.Linear(net.fc.in_features, len(state['labels']))
         net.load_state_dict(state['state_dict'])
-        classifiers[variant] = (net.to(device).eval(), state)
-    net, state = classifiers[variant]
-    tf = transforms.Compose([transforms.Resize(256), transforms.CenterCrop(224), transforms.ToTensor(),
-                             transforms.Normalize(state['mean'], state['std'])])
-    with torch.no_grad():
-        probs = net(tf(im).unsqueeze(0).to(device)).softmax(1)[0].cpu().tolist()
+        acts = {}
+        net.layer4.register_forward_hook(lambda m, i, o: acts.update(layer4=o))
+        classifiers[variant] = (net.to(device).eval(), state, acts)
+    net, state, acts = classifiers[variant]
+    view = transforms.Compose([transforms.Resize(256), transforms.CenterCrop(224)])(im)
+    x = transforms.Compose([transforms.ToTensor(), transforms.Normalize(state['mean'], state['std'])])(view).unsqueeze(0).to(device)
+    # Grad-CAM on layer4 for the predicted class (as in src/analyze_final_errors.py).
+    with torch.enable_grad():
+        out = net(x)
+        best = int(out.argmax(1))
+        a = acts['layer4']
+        a.retain_grad()
+        out[0, best].backward()
+        cam = torch.relu((a.grad[0].mean((1, 2))[:, None, None] * a[0]).sum(0))
+        cam = nn.functional.interpolate(cam[None, None], size=(224, 224), mode='bilinear', align_corners=False)[0, 0]
+        cam = (cam / (cam.max() + 1e-8)).detach().cpu().numpy()
+    net.zero_grad(set_to_none=True)
+    probs = out.detach().softmax(1)[0].cpu().tolist()
     labels = [l.split('-', 1)[1] for l in state['labels']]
-    best = max(range(len(probs)), key=probs.__getitem__)
+    overlay, ratio = gradcam_overlay(view, cam, view_boxes(boxes, im.size))
     return dict(label=labels[best], confidence=probs[best], probabilities=dict(zip(labels, probs)),
-                seed=MODELS[variant]['seed'], checkpoint=MODELS[variant]['checkpoint'])
+                seed=MODELS[variant]['seed'], checkpoint=MODELS[variant]['checkpoint'], gradcam=overlay, attention_ratio=ratio)
 
 def union_crop(im, boxes):
     """Same rule as src/prepare_severity_crops.py: union of detections padded per side, clipped; whole image if none."""
@@ -156,7 +190,9 @@ def predict():
         crop = im.crop(crop_box)
         thumb = crop.copy()
         thumb.thumbnail((640, 640))
-        severity = {v: classify_severity(crop if v == 'crop' else im, v, device) for v in SEVERITY}
+        detected = frozen.boxes.xyxy.cpu().tolist()
+        in_crop = [[x1 - crop_box[0], y1 - crop_box[1], x2 - crop_box[0], y2 - crop_box[1]] for x1, y1, x2, y2 in detected]
+        severity = {v: classify_severity(crop if v == 'crop' else im, v, device, in_crop if v == 'crop' else detected) for v in SEVERITY}
         return jsonify(image=rendered, boxes=boxes, device=device, speed=result.speed, confidence=conf, iou=iou, mode=mode,
                        checkpoint=str(shown.relative_to(ROOT)), severity=severity,
                        localized=dict(image=to_data_url(thumb, 85), box=crop_box, fallback=fallback, detections=len(frozen.boxes),
