@@ -1,0 +1,249 @@
+Deep Learning-Based Vehicle Damage Localization and
+Severity Assessment Using YOLO and CNNs
+ENSE 812 Course Project Proposal
+Md Rabiul Hasan
+Master of Engineering in Software Systems Engineering
+University of Regina
+ENSE 812 – Applied Deep Learning with Computer Vision
+1 Introduction and Motivation
+Vehicle damage assessment is an important computer vision problem with practical applications in automo-
+bile insurance, vehicle inspection, and preliminary claim assessment. When an insurance claim is initiated
+using photographs, an automated computer vision system could potentially assist an assessor by identifying
+damaged areas and providing an initial estimate of damage severity. However, this is a challenging prob-
+lem because vehicle photographs may contain different backgrounds, camera angles, lighting conditions,
+damage locations, and levels of damage visibility.
+This proposed project builds on my previous work on deep-learning-based vehicle damage assessment.
+In an earlier Practical Deep Learning project, I developed a transfer-learning model using ResNet50 to
+classify vehicle damage into three severity categories: minor, moderate, and severe. The model processed
+the complete vehicle photograph and directly generated a severity prediction. Transfer learning was selected
+because the available dataset was relatively modest in size, and the model was trained using an initial frozen-
+backbone stage followed by fine-tuning of selected upper convolutional layers.
+The project demonstrated that transfer learning could be successfully applied to vehicle damage severity
+assessment. However, the moderate class was considerably more difficult to distinguish than the minor and
+severe classes because moderate damage visually overlapped with both neighbouring severity categories.
+The work was subsequently extended in the Responsible and Applied AI course by incorporating Gradient-
+weighted Class Activation Mapping (Grad-CAM) and a Human-in-the-Loop (HITL) feedback mechanism.
+Human reviewers could inspect model predictions and visual explanations, confirm or correct the predicted
+severity, and contribute verified examples to subsequent offline retraining. During this experiment, overall
+accuracy increased from 64.7% to 74.7%, while recall for the moderate class increased from 24% to 58%.
+Although these improvements were encouraging, both previous systems shared an important limitation:
+severity was predicted directly from the complete vehicle photograph without explicitly identifying the
+location of the damage.
+The proposed ENSE 812 project addresses this limitation by introducing a damage localization stage
+before severity classification. Instead of requiring a CNN to determine both which parts of an image are
+relevant and how severe the damage is, a YOLO-based object detector will first identify the damaged region.
+The detected region will then be provided to a CNN-based severity classifier.
+This direction is also consistent with the future work identified in my previous project, where damaged-
+part localization was identified as an important extension for improving vehicle damage assessment.
+2 Problem Statement
+The existing severity classification system follows a relatively simple pipeline:
+1
+
+Vehicle Image → ResNet50 → Severity
+The complete vehicle photograph may contain substantial visual information that is unrelated to the
+actual damage. This can include roads, buildings, other vehicles, shadows, reflections, and large undamaged
+areas of the vehicle.
+The previous experiments also identified real-world challenges including background clutter, differences
+in camera distance and angle, partial visibility of damage, lighting variation, and multiple-damage scenar-
+ios. These factors may make it difficult for a whole-image classifier to concentrate specifically on visual
+characteristics associated with vehicle damage.
+The proposed project therefore investigates whether explicitly detecting and extracting the damaged
+region before severity classification can provide the severity model with more relevant visual information.
+3 Research Questions
+The primary research question of this project is:
+Does localizing vehicle damage before severity classification improve minor, moderate,
+and severe damage classification compared with whole-image classification?
+A secondary research question focuses on the most difficult class identified in the previous projects:
+Does damage localization improve the classification of moderate vehicle damage, which is
+frequently confused with neighbouring minor and severe categories?
+The project does not assume that localization will necessarily improve performance. A complete vehi-
+cle photograph may contain contextual information that is useful for assessing severity, while cropping a
+damaged region could potentially remove useful contextual information.
+The objective is therefore to experimentally compare the two approaches and determine under what
+conditions localization is beneficial.
+4 Proposed Approach
+The proposed system will combine two major deep-learning computer vision tasks:
+1. Object detection and damage localization
+2. Image-based severity classification
+A YOLO-based object detector will first process a vehicle photograph and identify visible damaged
+regions. The detector will generate one or more bounding boxes around the detected damage.
+The bounding boxes will then be used to extract the corresponding image regions. These localized
+damage regions will subsequently be processed by a CNN-based severity classifier, initially using ResNet50
+as the backbone.
+The overall approach is illustrated in Figure 1.
+2
+
+Vehicle Image
+Image Preprocessing
+YOLO Damage Detector
+Damage Bounding Box(es)
+Damage Region Extraction
+CNN / ResNet50 Severity Classifier
+Minor / Moderate / Severe
+Figure 1: Proposed vehicle damage localization and severity assessment pipeline.
+YOLO is being considered because it can perform object detection and spatial localization efficiently by
+producing both class predictions and bounding-box coordinates.
+The ResNet50 model used in my previous work provides a useful starting point for severity classification.
+However, the main contribution of the proposed project is not simply retraining ResNet50. The project will
+investigate whether adding explicit damage localization before classification changes severity-classification
+performance.
+5 Experimental Methodology
+The experimental design will contain two primary systems: a baseline system and the proposed localization-
+based system.
+5.1 Baseline System
+The baseline represents the whole-image approach used in the previous project:
+Vehicle Image → ResNet50 → Severity
+The complete image will be supplied to the severity classifier without an explicit localization stage.
+5.2 Proposed Localization-Based System
+The proposed system will use:
+3
+
+Vehicle Image → YOLO → Damage Region → ResNet50 → Severity
+The YOLO detector will first identify the damaged area. The corresponding image region will then be
+extracted and processed by the severity classifier.
+Figure 2 illustrates the proposed experimental comparison.
+Test Vehicle Images
+Whole-Image Baseline Localization-Based Model
+ResNet50 YOLO Detector
+Damage Region
+ResNet50Severity Prediction
+Severity Prediction
+Performance Comparison
+Figure 2: Experimental comparison between whole-image classification and localization-based severity
+classification.
+This experimental structure will allow the project to answer the research question quantitatively rather
+than simply demonstrating that a YOLO detector can identify vehicle damage.
+6 Dataset and Data Preparation
+The previous projects used the publicly available Car Damage Severity Dataset, which contains vehicle
+photographs organized into three severity classes: minor, moderate, and severe.
+The proposed project additionally requires spatial annotations for training the YOLO object detector.
+Therefore, an appropriate vehicle damage detection dataset containing bounding-box annotations will be
+identified and evaluated during the initial stage of the project.
+Depending on the annotations available in the selected datasets, separate datasets may be used for the
+detection and severity-classification components. In this configuration, the detection dataset will be used to
+teach YOLO where vehicle damage is located, while the severity dataset will provide the minor, moderate,
+and severe labels required by the classifier.
+The datasets will be divided into appropriate training, validation, and testing subsets. Training data may
+also be augmented to improve robustness against realistic variations in lighting, orientation, image scale,
+and vehicle appearance.
+Care will be taken to ensure that images used during model training are not included in the final test
+data.
+4
+
+7 Evaluation
+Because the proposed system contains both detection and classification components, the components will
+first be evaluated individually.
+For the YOLO damage detector, suitable evaluation metrics include:
+• Precision
+• Recall
+• Intersection over Union (IoU)
+• Mean Average Precision (mAP)
+For severity classification, the evaluation will include:
+• Accuracy
+• Precision
+• Recall
+• F1-score
+• Macro-F1
+• Confusion matrix
+Particular attention will be given to moderate-class recall because moderate damage was the most diffi-
+cult category in the previous experiments.
+The effect of localization on overall classification performance can be expressed as:
+∆F 1 = F 1localized − F 1whole-image. (1)
+The change in moderate-class recall can similarly be measured as:
+∆Rmoderate = Rlocalized, moderate − Rwhole-image, moderate. (2)
+These comparisons will determine whether damage localization provides a measurable advantage over
+conventional whole-image classification.
+8 Improvement Over Previous Work
+The proposed ENSE 812 project represents a continuation of a sequence of vehicle damage assessment
+projects.
+The progression is illustrated in Figure 3.
+5
+
+Previous Project 1 – Practical Deep Learning
+Vehicle Image → ResNet50 → Severity
+Previous Project 2 – Responsible and Applied AI
+Image → ResNet50 → Grad-CAM
+→ Human Review → Retraining
+Proposed ENSE 812 Project
+Image → YOLO → Damage Lo-
+calization → CNN → Severity
+Figure 3: Progression from previous work to the proposed ENSE 812 project.
+The first project investigated how vehicle damage severity could be classified using transfer learning.
+The second project investigated how predictions could be explained and how human-verified feedback
+could improve the classifier.
+The proposed project introduces a new computer vision question:
+Can the model make a better severity assessment if it first knows where the vehicle damage
+is located?
+The proposed improvement therefore involves a change from global whole-image classification to damage-
+aware localized classification rather than simply applying another CNN architecture to the same classifica-
+tion problem.
+9 Project Scope and Feasibility
+The scope of the project will remain focused to ensure that the implementation can be completed and thor-
+oughly evaluated during the ENSE 812 semester.
+The primary implementation will consist of:
+YOLO Damage Detection → Damage Region Extraction → CNN Severity Classification → Baseline
+Comparison
+More advanced features such as instance segmentation, multi-view image fusion, repair-cost estimation,
+and Human-in-the-Loop retraining will not be primary requirements of this project.
+If the primary experiments are completed successfully and sufficient time remains, one additional ex-
+tension may be investigated, such as damage-type classification or segmentation.
+This focused scope should make it possible to develop a complete implementation that can be demon-
+strated during the required ENSE 812 oral presentation.
+10 Expected Outcome
+The expected outcome is a working deep-learning computer vision system capable of detecting vehicle
+damage and subsequently estimating the severity of the detected damage.
+6
+
+More importantly, the project will provide experimental evidence regarding whether damage localization
+improves severity classification.
+If the localization-based system performs better than the whole-image baseline, the results would suggest
+that concentrating the severity classifier on damage-specific visual information can improve classification.
+However, a negative or mixed result would also be meaningful. Such a result could indicate that whole-
+vehicle context provides useful information for severity estimation or that errors produced by the detector
+propagate into the downstream classifier.
+Therefore, the success of the project will not be defined only by obtaining higher accuracy. It will
+instead be based on designing and conducting a controlled experiment that provides a defensible answer to
+the proposed research questions.
+11 Project Workflow
+The complete proposed workflow is shown in Figure 4.
+7
+
+Literature Review
+Dataset Selection
+Data Preparation and Annotation
+Train Whole-Image Baseline
+Train YOLO Damage Detector
+Evaluate Damage Detection
+Extract Detected Damage Regions
+Train / Evaluate Localized Severity Classifier
+Baseline vs. Localized Model Comparison
+Moderate-Class and Error Analysis
+Final Implementation and Demo
+Figure 4: Planned project development and experimental workflow.
+12 Conclusion
+This project proposes a deep-learning framework for vehicle damage localization and severity assessment
+using YOLO and CNN-based classification. It builds directly on my previous vehicle damage severity
+classification and Responsible AI projects while introducing object detection and spatial localization as the
+main new computer vision components.
+The central research objective is to determine whether explicitly localizing damaged regions before
+severity classification improves performance compared with conventional whole-image classification, with
+particular attention to the challenging moderate-damage category.
+The proposed work provides a practical application of deep learning in computer vision while also
+presenting a clear experimental research question. The final implementation will include a working object
+8
+
+detector, a severity classifier, comparative experiments, quantitative evaluation, and a demonstrable end-to-
+end vehicle damage assessment pipeline.
+References
+[1] K. He, X. Zhang, S. Ren, and J. Sun, “Deep Residual Learning for Image Recognition,” Proceedings of
+the IEEE Conference on Computer Vision and Pattern Recognition (CVPR), pp. 770–778, 2016.
+[2] R. R. Selvaraju, M. Cogswell, A. Das, R. Vedantam, D. Parikh, and D. Batra, “Grad-CAM: Visual
+Explanations from Deep Networks via Gradient-Based Localization,” Proceedings of the IEEE Interna-
+tional Conference on Computer Vision (ICCV), pp. 618–626, 2017.
+[3] S. A. Perez-Zarate, D. Corzo-Garc´ıa, J. L. Pro-Mart´ın, J. A. ´Alvarez-Garc´ıa, M. A. Mart´ınez-del-Amor,
+and D. Fern´andez-Cabrera, “Automated Car Damage Assessment Using Computer Vision: Insurance
+Company Use Case,” Applied Sciences, vol. 14, no. 20, Art. no. 9560, 2024.
+[4] J. D. D. Jayaseeli, G. K. Jayaraj, M. Kanakarajan, and D. Malathi, “Car Damage Detection and Cost
+Evaluation Using Mask R-CNN,” in Intelligent Computing and Innovation on Data Science, Lecture
+Notes in Networks and Systems, vol. 248, Springer, 2021.
+9

@@ -1,0 +1,454 @@
+\documentclass{article}
+
+\usepackage[preprint,nonatbib]{neurips_2025}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[hidelinks]{hyperref}
+\usepackage{url}
+\usepackage{booktabs}
+\usepackage{amsfonts,amsmath}
+\usepackage{nicefrac}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{tabularx}
+\usepackage{tikz}
+\usepackage{placeins}
+\usetikzlibrary{arrows.meta,positioning}
+
+\graphicspath{{../figures/}}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\tikzset{box/.style={draw,rounded corners=2pt,fill=gray!10,align=center,font=\footnotesize,inner sep=3pt,minimum height=0.75cm},
+         arr/.style={-{Stealth[length=1.6mm]}}}
+
+% Course submission: replace the conference notice at the foot of page 1.
+\makeatletter
+\renewcommand{\@noticestring}{ENSE 812 Applied Deep Learning with Computer Vision, University of Regina, Fall 2026. Final project report.}
+\makeatother
+
+\title{Does Knowing Where the Damage Is Help Judge How Bad It Is?\\Vehicle Damage Localization and Severity Assessment with YOLO and CNNs}
+
+\author{%
+  Md Rabiul Hasan\\
+  Master of Engineering in Software Systems Engineering\\
+  Faculty of Engineering and Applied Science, University of Regina\\
+  Regina, SK, Canada
+}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+We test whether localizing vehicle damage with an object detector before severity classification improves minor/moderate/severe classification over classifying the whole photograph, and whether it helps the difficult moderate class. A YOLO11s detector trained on CarDD reaches mAP50 0.703 on its test split (0.539 for the preliminary YOLO11n). The localized system classifies the padded union of the detected boxes with a ResNet50; the baseline classifies the whole image with the same recipe and three seeds. All choices were made on validation data and frozen before a single test evaluation on an audited severity dataset, from which 56 leaking or conflicting images were removed. On 245 test images the whole-image system reaches macro-F1 0.583 and the localized system 0.568: $\Delta F1=-0.015$ (95\% paired bootstrap interval $[-0.061,\,+0.030]$) and $\Delta R_{\text{moderate}}=-0.012$ ($[-0.094,\,+0.067]$). With the preliminary detector, localization clearly hurt ($\Delta F1=-0.069$, $[-0.121,\,-0.016]$). Grad-CAM shows that the whole-image model already concentrates on the damage (1.21 times the box area share) and often on damage the detector misses; tight crops lose context. Localization therefore no longer hurts with a strong detector, but it does not help.
+\end{abstract}
+
+%==========================================================================
+\section{Introduction}
+
+Estimating vehicle damage severity from photographs supports insurance claims, inspection and resale valuation. It is hard: viewpoint, lighting and background vary, several areas of a car can be damaged, and the boundary between ``minor'', ``moderate'' and ``severe'' is partly subjective. In two earlier course projects we trained a ResNet50 \cite{he2016} to classify severity from the whole photograph and then added Grad-CAM \cite{selvaraju2017} with human review, which raised accuracy from 64.7\% to 74.7\% and moderate-class recall from 24\% to 58\%. Both systems predicted severity without knowing where the damage is, and moderate damage, which resembles both neighbouring classes, remained the hardest class.
+
+This project adds a localization stage: a YOLO detector \cite{redmon2016,jocher2024} finds the damage and a CNN classifies the severity of the detected region. Localization might help by removing background clutter, or hurt by removing the context that shows how much of the vehicle is affected and by propagating detector errors. We therefore ask:
+
+\textbf{RQ1.} Does localizing the damage before classification improve three-class severity classification compared with whole-image classification?\\
+\textbf{RQ2.} Does it improve the classification of moderate damage?
+
+Following the project proposal, we measure them with
+\begin{equation}
+\Delta F1 = \text{macro-}F1_{\text{localized}} - \text{macro-}F1_{\text{whole}},\qquad
+\Delta R_{\text{moderate}} = R_{\text{localized,moderate}} - R_{\text{whole,moderate}},
+\label{eq:measures}
+\end{equation}
+where positive values favour localization. Our contributions are: (i) a leakage audit of the severity data that found 42 copies of the detector's training images; (ii) a detector selected on validation and tested once, plus a fair comparison with a six-class detector; (iii) a controlled whole-image versus localized comparison with three seeds, a configuration frozen before testing and paired bootstrap intervals; and (iv) an error analysis, including Grad-CAM attention measured against the detector's boxes, that explains why localization did not help.
+
+%==========================================================================
+\section{Related Work}
+
+\textbf{Vehicle damage classification and detection.} Patil et al.~\cite{patil2017} classified car damage with ImageNet-pretrained CNNs and found transfer learning necessary because labelled damage data are scarce. Later work localizes damage: Jayaseeli et al.~\cite{jayaseeli2021} segmented damage with Mask R-CNN \cite{he2017mask} to estimate repair cost, van Ruitenbeek and Bhulai~\cite{vanruitenbeek2022} detected and classified twelve damage categories for shared fleets, and Perez-Zarate et al.~\cite{perez2024} combined detection and assessment for an insurer. CarDD \cite{wang2023cardd} provides 4,000 images with over 9,000 annotated instances of six damage types and reports that thin damage (scratches, cracks) is much harder to detect than shattered glass or flat tires. To our knowledge, prior work does not test whether detection improves severity classification under a controlled comparison with identical classifiers, data and seeds.
+
+\textbf{Detection and transfer learning.} YOLO \cite{redmon2016} predicts boxes and scores in one pass; we use Ultralytics YOLO11 \cite{jocher2024}. Detectors are evaluated with precision, recall and average precision after IoU matching, following PASCAL VOC (mAP50) \cite{everingham2010} and COCO (mAP50--95) \cite{lin2014}. ResNet50 fine-tuned from ImageNet \cite{deng2009} is a standard small-data backbone, and better ImageNet models tend to transfer better \cite{kornblith2019}. We train with AdamW \cite{loshchilov2019}, a cosine schedule \cite{loshchilov2017} and label smoothing \cite{szegedy2016}. Grad-CAM \cite{selvaraju2017} visualizes the image regions that drive a CNN's prediction.
+
+\textbf{Rigorous evaluation.} Data leakage inflates reported results and is common in applied machine learning \cite{kaufman2012,kapoor2023}; seed and data-sampling variance often makes single-run comparisons unreliable \cite{bouthillier2021}; the bootstrap \cite{efron1993} estimates sampling uncertainty from the test set itself; and models trained on one image collection may not transfer to another \cite{torralba2011}. These works shaped our audit, our use of three seeds and an identical detector re-run, and our paired intervals.
+
+%==========================================================================
+\section{Methodology}
+
+\subsection{Data}
+
+\textbf{Detection.} CarDD \cite{wang2023cardd} has 2,816 training, 810 validation and 374 test images with 6,211, 1,744 and 785 damage boxes. We convert its COCO annotations to YOLO format twice: with the six types merged into one class, \emph{damage} (the severity pipeline needs the location, not the type), and with the six types kept for a side study.
+
+\textbf{Severity.} The Car Damage Severity Dataset used in our earlier projects has 1,599 small photographs (median $259\times184$ px) labelled minor, moderate or severe in a fixed split. Before training, every image was compared with every other severity image and with every CarDD image using exact hashes and a perceptual difference hash (distance $\le 4$), and all flagged pairs were inspected. We removed 16 within-split and 9 cross-split duplicates, 4 images with conflicting labels, and the 27 validation and test images that are copies of CarDD photos, on which the detector is trained (42 copies in total; training copies were kept). The remaining 1,543 images form 1,059 training (355/363/341 minor/moderate/severe), 239 validation (75/75/89) and 245 test images (67/86/92). Originals are untouched; a manifest records every inclusion and exclusion. Details are in Appendix~\ref{app:data}.
+
+\subsection{Systems}
+
+\begin{figure}[!htbp]
+\centering
+\begin{tikzpicture}[node distance=0.3cm]
+\node[box] (img) {Vehicle photo};
+\node[box,right=0.6cm of img,yshift=0.55cm] (w) {Whole image $224{\times}224$};
+\node[box,right=0.6cm of img,yshift=-0.55cm] (y) {YOLO11s, conf.\ $\ge 0.40$};
+\node[box,right=of y] (c) {Union of boxes, +30\% per side\\(no box: whole image)};
+\node[box,right=0.25cm of c,yshift=0.55cm,minimum height=1.85cm] (r) {ResNet50\\seeds\\812--814};
+\node[box,right=of r] (o) {Minor /\\moderate /\\severe};
+\draw[arr] (img.east) -- (w.west); \draw[arr] (img.east) -- (y.west); \draw[arr] (y) -- (c);
+\draw[arr] (w.east) -- (w.east -| r.west); \draw[arr] (c.east) -- (c.east -| r.west); \draw[arr] (r) -- (o);
+\end{tikzpicture}
+\caption{The two systems share the classifier architecture, recipe, training images and seeds (one classifier is trained per input type and seed); only the classifier's input differs.}
+\label{fig:system}
+\end{figure}
+
+Figure~\ref{fig:system} shows both systems. The localized system runs the frozen detector at confidence $\ge 0.40$, takes the union of all detected boxes, enlarges it by a fraction $p=0.30$ of its width and height on each side, $x'_{\min}=\max(0,x_{\min}-p\,w)$, $x'_{\max}=\min(W,x_{\max}+p\,w)$ (likewise vertically), and clips it to the image. One crop per image is used because labels are per image. Images without a detection fall back to the whole image, so the comparison covers every image rather than only those the detector handles.
+
+\textbf{Detector.} All detectors start from COCO-pretrained Ultralytics weights (image size 640, batch 8, default optimizer and augmentation, early-stopping patience 20). The candidates were YOLO11n trained for 10 epochs (our preliminary model), YOLO11n for 100 epochs and YOLO11s for 100 epochs. Predictions are matched to ground truth greedily and one-to-one by decreasing confidence at IoU $\ge 0.5$, giving true positives (TP), false positives (FP) and false negatives (FN). On the 810 validation images, each model's precision, recall and $F1=2TP/(2TP+FP+FN)$ were computed at eight confidence thresholds (0.05--0.50). The pre-set rule took each model's best-F1 threshold and the best model, unless it beat YOLO11n-100 by less than 0.01 F1.
+
+\textbf{Severity classifier.} Both systems use torchvision ResNet50 with ImageNet weights and a new three-class head: 5 epochs training the head (learning rate $10^{-3}$), then up to 25 epochs fine-tuning all layers (backbone $10^{-4}$, cosine schedule), AdamW with weight decay $10^{-4}$, cross-entropy with label smoothing 0.1, batch 32, light augmentation, and the epoch with the best validation macro-F1 (patience 7). Each configuration is trained with seeds 812, 813 and 814.
+
+\subsection{Evaluation protocol}
+
+Training data update weights; validation data choose epochs, thresholds, the detector and the crop variant; test data are used only after every choice is written down. The work ran in two rounds. Round 1 (preliminary YOLO11n, confidence 0.25, 10\% padding) was evaluated once on the severity test split for the progress report. In the final round, the detector and crop variant were chosen on validation and written to a frozen configuration file before the second and final use of the severity test split; no setting was changed after either use, and both results are reported. The primary measure is macro-F1, the unweighted mean of the per-class F1 scores, which gives every class equal weight; $\Delta F1$ and $\Delta R_{\text{moderate}}$ follow Eq.~\ref{eq:measures}. Each system's score is the mean over its three seeds. Uncertainty comes from a paired percentile bootstrap \cite{efron1993}: 2,000 times, 245 test images are resampled with replacement, both systems are scored on the same sample, and the 2.5th and 97.5th percentiles of their difference form the 95\% interval. Pairing removes variation caused by easier or harder images.
+
+\subsection{Detection measures}
+
+A predicted box $B_p$ and a ground-truth box $B_g$ overlap by $\text{IoU}=|B_p\cap B_g|/|B_p\cup B_g|$; a prediction counts as a hit only at IoU $\ge 0.5$. Precision $TP/(TP+FP)$ asks how many predicted boxes are real damage, recall $TP/(TP+FN)$ how much of the real damage is found; detection has no true negatives, so accuracy is undefined. Raising the confidence threshold removes uncertain boxes and trades recall for precision, and F1 balances the two at a single threshold. Average precision (AP) summarizes all thresholds as the area under the precision--recall curve (Ultralytics interpolates 101 recall points); mAP50 averages AP over classes at IoU 0.5, and mAP50--95 averages it over IoU thresholds 0.50 to 0.95, so it also rewards tight boxes. A six-class detector's mAP averages over damage types and weights rare, easy types as much as common, hard ones; to compare it with the one-class detector, both are scored \emph{class-agnostically}, treating every box as ``damage''. For localization, recall matters most: a missed damage is cut out of the crop, whereas a false box only enlarges the union crop.
+
+\subsection{Implementation}
+
+The pipeline is written in Python with PyTorch 2.13, torchvision 0.28 and Ultralytics 8.4.184 and runs on an Apple M5 laptop GPU (MPS). Training YOLO11s took about 7.9 hours; each ResNet50 run took 2--7 minutes. Every step is a script that writes a time-stamped output folder containing its configuration, SHA-256 hashes of its inputs and checkpoints, metrics and figures, and earlier runs are never overwritten. The frozen configuration file records the detector checkpoint, threshold, crop folder, the six severity runs and both measures before the final test; the final test script re-scores every checkpoint and asserts that it reproduces the saved score before computing the bootstrap. A local web dashboard runs the frozen detector and both severity classifiers side by side on an uploaded image, building the crop exactly as in the experiments, and presents every saved result (Appendix~\ref{app:repro}).
+
+%==========================================================================
+\section{Experimental Results}
+
+\subsection{Damage detection}
+
+\begin{table}[!htbp]
+\caption{Detector selection on CarDD validation (each model at its best-F1 threshold) and the single evaluation on CarDD test (785 boxes in 374 images).}
+\label{tab:det}
+\centering
+\small
+\begin{tabular}{@{}llrrrrrr@{}}
+\toprule
+Split & Model & Conf. & mAP50 & Precision & Recall & F1 & No box \\
+\midrule
+Val. & YOLO11n, 10 epochs & 0.25 & -- & 0.634 & 0.434 & 0.515 & 81 \\
+     & YOLO11n, 100 epochs & 0.40 & -- & 0.705 & 0.528 & 0.604 & 41 \\
+     & \textbf{YOLO11s, 100 epochs} & \textbf{0.40} & -- & \textbf{0.708} & \textbf{0.553} & \textbf{0.621} & \textbf{43} \\
+\midrule
+Test & YOLO11n, 10 epochs & 0.25 & 0.539 & 0.630 & 0.465 & 0.535 & 30 \\
+     & \textbf{YOLO11s, 100 epochs} & \textbf{0.40} & \textbf{0.703} & \textbf{0.744} & \textbf{0.618} & \textbf{0.675} & \textbf{8} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.56\linewidth]{detector_curves.png}
+\caption{Validation mAP50 by epoch from each training log. The six-class curve is Ultralytics' mean over types and is not comparable with the one-class curves.}
+\label{fig:curves}
+\end{figure}
+
+The preliminary YOLO11n was still improving after 10 epochs; trained for 100 epochs, YOLO11n and YOLO11s both level off near 0.63--0.64 validation mAP50 (Figure~\ref{fig:curves}), and the identical YOLO11s repeat ends visibly higher, a first sign of run-to-run variation. Raising the confidence threshold removes uncertain boxes, so precision rises and recall falls; F1 peaked at 0.40 for both 100-epoch models (Figure~\ref{fig:thr}). YOLO11s beat YOLO11n-100 by 0.018 F1 and was frozen with threshold 0.40 (Table~\ref{tab:det}). On the CarDD test split it finds 485 of the 785 damaged areas (365 for the preliminary model), with precision 0.744 and mAP50 0.703. Its mAP50--95 of 0.463 shows that boxes find the damage but have loose edges, which matters little for padded crops. Recall depends strongly on the number of damaged areas (Figure~\ref{fig:recall}): 91.5\% on single-damage images, 36.4\% with five or more. On a heavily damaged car, the crop is likely to omit some damage.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\linewidth]{threshold_selection.png}
+\caption{Precision, recall and F1 on the 810 CarDD validation images at eight confidence thresholds (one-to-one matching at IoU $\ge 0.5$). Raising the threshold trades recall for precision; F1 selects the operating point.}
+\label{fig:thr}
+\end{figure}
+
+\textbf{Six-class detector.} We also trained YOLO11s on the six CarDD types and compared it class-agnostically, treating every box as ``damage''. A first run intended as the six-class model read the one-class labels because a symbolic-linked image folder made Ultralytics resolve the one-class label folder; we found this in the training log, kept that run as an \emph{identical repeat} of the chosen detector, and retrained the six-class model on a real copy. The repeat measures run-to-run variation: the two identical trainings scored 0.637 and 0.667 validation mAP50 (Table~\ref{tab:six}). The six-class model scored 0.680 on validation, only 0.013 above the repeat, and 0.720 versus 0.703 on test. It recalls more cracks (0.457 versus 0.329 on test) and dents (0.631 versus 0.568), but its overall gain is within run-to-run variation, so the pipeline keeps the one-class detector, which was frozen before this study. Per-type AP50 (Figure~\ref{fig:sixap}) shows the pattern reported for CarDD \cite{wang2023cardd}: large, distinctive damage is easy (glass shatter 0.98, tire flat 0.91, lamp broken 0.89 on test) and small or thin damage is hard (dent 0.66, scratch 0.59, crack 0.53). The confusion matrix (Appendix~\ref{app:six}) shows that the main error is missing damage or detecting background, not confusing one type with another.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.6\linewidth]{six_class_ap50.png}
+\caption{AP50 by damage type for the six-class YOLO11s on CarDD validation and test.}
+\label{fig:sixap}
+\end{figure}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.52\linewidth]{recall_by_damages_test.png}
+\caption{Detector recall on the CarDD test split by the number of damaged areas per image.}
+\label{fig:recall}
+\end{figure}
+
+\begin{table}[!htbp]
+\caption{One-class versus six-class YOLO11s, scored class-agnostically at confidence 0.40.}
+\label{tab:six}
+\centering
+\small
+\begin{tabular}{@{}llrrrrr@{}}
+\toprule
+Split & Model & mAP50 & mAP50--95 & Precision & Recall & F1 \\
+\midrule
+Val. & One-class (chosen) & 0.637 & 0.422 & 0.708 & 0.553 & 0.621 \\
+     & One-class, identical repeat & 0.667 & 0.442 & 0.725 & 0.589 & 0.650 \\
+     & Six-class & 0.680 & 0.445 & 0.722 & 0.611 & 0.662 \\
+\midrule
+Test & One-class (chosen) & 0.703 & 0.463 & 0.744 & 0.618 & 0.675 \\
+     & Six-class & 0.720 & 0.488 & 0.742 & 0.652 & 0.694 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Choosing the localized input on validation}
+
+\begin{table}[!htbp]
+\caption{Localization variants on severity validation (239 images). No box: fallback rate. Crop: median share of the image kept. F1: validation macro-F1 by seed and the selection mean over seeds 812--813.}
+\label{tab:variants}
+\centering
+\small
+\begin{tabular}{@{}lrrrrrrr@{}}
+\toprule
+Detector & Conf. & Pad & No box & Crop & Seed 812 & Seed 813 & Mean \\
+\midrule
+YOLO11n, 10 epochs (round 1) & 0.25 & 10\% & 50.2\% & 61.1\% & 0.654 & 0.641 & 0.648 \\
+YOLO11s & 0.40 & 10\% & 47.7\% & 40.5\% & 0.649 & 0.617 & 0.633 \\
+YOLO11s & 0.25 & 10\% & 31.0\% & 55.2\% & 0.668 & 0.604 & 0.636 \\
+\textbf{YOLO11s (frozen)} & \textbf{0.40} & \textbf{30\%} & \textbf{47.7\%} & \textbf{62.3\%} & \textbf{0.665} & \textbf{0.663} & \textbf{0.664} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Four localization variants were compared on validation with the pre-set rule of the highest mean macro-F1 over seeds 812 and 813 (Table~\ref{tab:variants}). The 30\% padding variant won and was frozen (examples in Figure~\ref{fig:crops}); seed 814 was then trained for it. Tight 10\% crops from YOLO11s, which keep a median of 41\% of the image, were the worst. A lower threshold reduced the fallback rate from 48\% to 31\% without helping. On the severity test split, the frozen detector found damage in 144 of 245 images; 101 (41.2\%) fell back to the whole image, evenly across classes. The high fallback rate reflects the domain gap between CarDD close-ups and the small whole-car severity photographs.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.5\linewidth]{crop_samples.png}
+\caption{Training and validation severity images with YOLO11s detections and the frozen variant's 30\% padded crop; ``fallback'' marks images without a detection.}
+\label{fig:crops}
+\end{figure}
+
+\subsection{Final comparison}
+
+\begin{table}[!htbp]
+\caption{Final severity test results (245 images), mean of seeds 812--814, with 95\% paired bootstrap intervals.}
+\label{tab:final}
+\centering
+\small
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Measure & Whole image & Localized & Localized $-$ whole \\
+\midrule
+Macro-F1 & \textbf{0.583} [0.533, 0.631] & 0.568 [0.517, 0.615] & $-0.015$ [$-0.061$, $+0.030$] \\
+Accuracy (majority 37.6\%) & 57.7\% & 56.2\% & $-1.5$ points \\
+Recall: minor/mod./severe & 0.806/0.426/0.551 & 0.746/0.415/0.565 & $-0.060$/$-0.012$/$+0.014$ \\
+$\Delta R_{\text{moderate}}$ interval & & & [$-0.094$, $+0.067$] \\
+Ordinal MAE (0--2) & 0.448 & 0.475 & $+0.027$ \\
+Seed std.\ of macro-F1 & 0.036 & 0.012 & \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.75\linewidth]{forest.png}
+\caption{Pre-specified differences (localized minus whole image) with 95\% paired bootstrap intervals on the severity test split. Red: the interval excludes zero.}
+\label{fig:forest}
+\end{figure}
+
+Table~\ref{tab:final} reports the single final test evaluation. The whole-image system reaches 0.583 macro-F1 and the localized system 0.568; both clearly beat the majority-class baseline. Localization loses minor recall and gains a little severe recall.
+
+\textbf{RQ1.} $\Delta F1=-0.015$, 95\% interval $[-0.061,\,+0.030]$; 26\% of bootstrap draws favoured localization. The interval includes zero: localization neither measurably improves nor measurably harms severity classification.
+\textbf{RQ2.} $\Delta R_{\text{moderate}}=-0.012$, $[-0.094,\,+0.067]$; 38\% of draws favoured localization. Moderate recall does not measurably improve, and moderate remains the hardest class for both systems (F1 0.43 and 0.42; Table~\ref{tab:perclass}); almost all errors are between adjacent classes (Appendix Figure~\ref{fig:conf}).
+
+Figure~\ref{fig:forest} compares the two rounds. With the preliminary detector the interval lay entirely below zero ($\Delta F1=-0.069$; moderate recall fell from 0.426 to 0.326). The stronger detector and larger padding removed most of this harm, but did not turn localization into a benefit. With 245 test images, intervals are about $\pm0.05$ wide, so smaller effects cannot be ruled out; a large benefit can.
+
+\begin{table}[!htbp]
+\caption{Per-class test precision, recall and F1 (mean of three seeds; support 67 / 86 / 92).}
+\label{tab:perclass}
+\centering
+\small
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+ & \multicolumn{3}{c}{Whole image} & \multicolumn{3}{c}{Localized} \\
+\cmidrule(lr){2-4}\cmidrule(l){5-7}
+Class & Precision & Recall & F1 & Precision & Recall & F1 \\
+\midrule
+Minor & 0.657 & 0.806 & 0.723 & 0.648 & 0.746 & 0.693 \\
+Moderate & 0.434 & 0.426 & 0.429 & 0.426 & 0.415 & 0.420 \\
+Severe & 0.651 & 0.551 & 0.595 & 0.619 & 0.565 & 0.590 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[!htbp]
+\caption{Cross-input test macro-F1 (mean of three seeds).}
+\label{tab:cross}
+\centering
+\small
+\begin{tabular}{@{}lrr@{}}
+\toprule
+ & Evaluated on whole image & Evaluated on localized crop \\
+\midrule
+Trained on whole image & \textbf{0.583} & 0.530 \\
+Trained on localized crops & 0.590 & \textbf{0.568} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+
+
+\textbf{Cross-input evaluation and seeds.} Every classifier was also evaluated on the other input type (Table~\ref{tab:cross}). A whole-image model shown crops drops from 0.583 to 0.530, whereas a crop-trained model shown whole images scores 0.590, the best of the four combinations, against 0.568 on its own crops. Training on crops thus teaches nothing that only crops reveal. Per-seed test macro-F1 ranged from 0.549 to 0.620 for the whole-image system and from 0.554 to 0.577 for the localized system. The spread between seeds of one system exceeds the difference between the systems, which is why single-run comparisons would be unreliable here \cite{bouthillier2021}.
+
+\subsection{Error analysis: why localization did not help}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.62\linewidth]{subsets.png}
+\caption{Localized minus whole-image macro-F1 on post-hoc subsets of the severity test split (mean of three seeds; subset sizes in brackets).}
+\label{fig:subsets}
+\end{figure}
+
+\textbf{Crop size and context.} Splitting the test images post hoc (Figure~\ref{fig:subsets}), localization costs about 0.10 macro-F1 when the crop keeps less than a third of the image, but gains 0.08 when it keeps two thirds or more; images with two or more boxes, whose union crop is large, also favour it. On the 101 fallback images, both systems see the same whole image, yet the crop-trained classifier scores 0.024 lower. These subsets are small (32--107 images) and were defined after seeing the results, so they are descriptive; they agree with the view that tight crops remove context that severity depends on.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.48\linewidth]{gradcam.png}
+\caption{Grad-CAM of the whole-image ResNet50 (seed 813) on severity test images with the YOLO11s boxes. The model attends to visible damage, often outside the boxes.}
+\label{fig:gradcam}
+\end{figure}
+
+\textbf{Where the whole-image model looks.} If the whole-image model already attends to the damage, a crop adds little. We computed Grad-CAM \cite{selvaraju2017} at ResNet50 layer4 on the test images where YOLO11s found damage, and the attention ratio
+\begin{equation}
+\text{ratio}=\frac{\text{heatmap mass inside boxes}\,/\,\text{total heatmap mass}}{\text{box area}\,/\,\text{image area}},
+\end{equation}
+where 1 means no preference for the detected damage. Over 123 images and three seeds the mean ratio is 1.21 (median 1.10), and 63.4\% of ratios exceed 1. The whole-image model therefore already favours the damaged region. Visual inspection (Figure~\ref{fig:gradcam}) adds that its attention often lies on damage \emph{outside} the boxes: in only two of eight samples does it fall mainly inside them. The classifier uses damage that the detector misses, and a crop removes it.
+
+\textbf{Moderate errors.} Misclassified moderate images go to both neighbours (whole image: 26.0\% minor, 31.4\% severe; localized: 22.5\% and 36.0\%). Inspection (Appendix Figure~\ref{fig:moderr}) showed that several of these labels are debatable, with the predicted class looking as plausible as the label, and that the boxes often cover only part of the damage, so the crop shows a partial view of what determines severity.
+
+
+
+\subsection{Discussion}
+
+\textbf{Synthesis.} The analyses point to one explanation. The whole-image classifier already focuses on the damage and also uses damage and context the detector misses. A crop helps only when it keeps most of the image, which is when it adds least, and when it is tight it removes evidence. The detector misses most damage on heavily damaged cars, where severity is most visible, and ambiguous moderate labels limit any method. Both explanations anticipated in the project proposal are thus supported: whole-vehicle context is useful (cross-input results, crop-size subsets, Grad-CAM), and detector errors propagate (round 1 versus final, recall on multi-damage images).
+
+\textbf{When could localization help?} The evidence suggests three conditions: the detector must find all the damage, including on heavily damaged cars, where the six-class detector's higher crack and dent recall is a step; the crop must keep context, since large crops did not hurt while tight crops did; and localization is more promising as an \emph{addition} to the whole image, for example by fusing whole-image and damaged-region features, than as a replacement.
+
+\textbf{Relation to the earlier projects.} Human-verified retraining in our earlier project raised moderate recall from 24\% to 58\%. The present results suggest that the bottleneck for moderate damage is not that the model looks at the wrong place, since Grad-CAM shows it largely attends to the damage, but that the class boundary is ambiguous and the training set small. Human review of uncertain predictions therefore remains more promising for the moderate class than cropping. The numbers are not directly comparable, because this project uses an audited dataset and a different split.
+
+\textbf{Practical recommendation.} For a prototype, the whole-image classifier is preferable: it is as accurate, needs one model instead of two, and does not depend on the detector's behaviour on unfamiliar photographs. The detector remains useful beside it, to show the user where the damage is.
+
+\textbf{Limitations.} The severity test split was used twice, once per round. The final configuration was frozen from validation before the second use, and both results are reported. Validation scores are optimistic (0.683 versus 0.583 test macro-F1 for the whole image). The test set gives intervals of about $\pm0.05$. Labels are partly ambiguous. The detector and the classifier use different image collections \cite{torralba2011}. Two planned variants were not run: classifying each box separately, and fine-tuning only the upper backbone layers. The latter is unlikely to matter, because two of three whole-image seeds selected an epoch before the backbone was unfrozen.
+
+%==========================================================================
+\FloatBarrier
+\section{Conclusion}
+
+We built a two-stage vehicle damage system, a YOLO detector followed by a ResNet50 severity classifier, and tested in a controlled, pre-specified comparison whether localizing the damage improves severity classification. The detector improved substantially (CarDD test mAP50 0.539 to 0.703). Localization did not improve severity classification: with the strong detector the localized system reached 0.568 macro-F1 against 0.583 for the whole image ($\Delta F1=-0.015$, $[-0.061,\,+0.030]$), and moderate recall did not improve ($\Delta R_{\text{moderate}}=-0.012$, $[-0.094,\,+0.067]$). With the weak detector it had clearly hurt. The whole-image classifier already attends to the damage, including damage the detector misses, and tight crops lose context. We therefore recommend the simpler whole-image classifier, with the detector alongside it to show where the damage is.
+
+Future work should combine whole-image and damaged-region features instead of replacing one with the other. It should also classify each detected box separately, raise detector recall on cars with several damaged areas, adjudicate ambiguous moderate labels with several annotators, and evaluate on a larger independent test set that can detect effects smaller than 0.05 macro-F1. All code, frozen configurations and outputs are available for reproduction. The final comparison can be re-run in about 30 seconds, and the re-run reproduces every reported test score exactly (Appendix~\ref{app:repro}).
+
+Beyond the answer itself, the project shows how much the conclusion depends on evaluation practice. Without the audit, 27 test and validation images would have been copies of the detector's training data; with a single seed, the whole-image score could have been anywhere between 0.549 and 0.620; and without paired intervals, the round-1 and final differences would have looked equally convincing. A negative result reached this way is as useful as a positive one: it tells a practitioner that a detector is worth adding to show where the damage is, not to make the severity estimate more accurate.
+
+%==========================================================================
+\FloatBarrier
+\clearpage
+{\small
+\begin{thebibliography}{99}
+\bibitem{patil2017} K. Patil, M. Kulkarni, A. Sriraman, and S. Karande. Deep learning based car damage classification. In \emph{Proc.\ IEEE Int.\ Conf.\ Machine Learning and Applications (ICMLA)}, pages 50--54, 2017.
+\bibitem{perez2024} S. A. Perez-Zarate, D. Corzo-Garc\'ia, J. L. Pro-Mart\'in, J. A. \'Alvarez-Garc\'ia, M. A. Mart\'inez-del-Amor, and D. Fern\'andez-Cabrera. Automated car damage assessment using computer vision: Insurance company use case. \emph{Applied Sciences}, 14(20):9560, 2024.
+\bibitem{jayaseeli2021} J. D. D. Jayaseeli, G. K. Jayaraj, M. Kanakarajan, and D. Malathi. Car damage detection and cost evaluation using Mask R-CNN. In \emph{Intelligent Computing and Innovation on Data Science}, LNNS vol.~248. Springer, 2021.
+\bibitem{vanruitenbeek2022} R. E. van Ruitenbeek and S. Bhulai. Convolutional neural networks for vehicle damage detection. \emph{Machine Learning with Applications}, 9:100332, 2022.
+\bibitem{wang2023cardd} X. Wang, W. Li, and Z. Wu. CarDD: A new dataset for vision-based car damage detection. \emph{IEEE Trans.\ Intelligent Transportation Systems}, 24(7):7202--7214, 2023.
+\bibitem{he2016} K. He, X. Zhang, S. Ren, and J. Sun. Deep residual learning for image recognition. In \emph{Proc.\ CVPR}, pages 770--778, 2016.
+\bibitem{he2017mask} K. He, G. Gkioxari, P. Doll\'ar, and R. Girshick. Mask R-CNN. In \emph{Proc.\ ICCV}, pages 2961--2969, 2017.
+\bibitem{deng2009} J. Deng, W. Dong, R. Socher, L.-J. Li, K. Li, and L. Fei-Fei. ImageNet: A large-scale hierarchical image database. In \emph{Proc.\ CVPR}, pages 248--255, 2009.
+\bibitem{redmon2016} J. Redmon, S. Divvala, R. Girshick, and A. Farhadi. You only look once: Unified, real-time object detection. In \emph{Proc.\ CVPR}, pages 779--788, 2016.
+\bibitem{jocher2024} G. Jocher and J. Qiu. Ultralytics YOLO11. Software, \url{https://github.com/ultralytics/ultralytics}, 2024.
+\bibitem{everingham2010} M. Everingham, L. Van Gool, C. K. I. Williams, J. Winn, and A. Zisserman. The PASCAL visual object classes (VOC) challenge. \emph{Int.\ J.\ Computer Vision}, 88(2):303--338, 2010.
+\bibitem{lin2014} T.-Y. Lin et al. Microsoft COCO: Common objects in context. In \emph{Proc.\ ECCV}, pages 740--755, 2014.
+\bibitem{kornblith2019} S. Kornblith, J. Shlens, and Q. V. Le. Do better ImageNet models transfer better? In \emph{Proc.\ CVPR}, pages 2661--2671, 2019.
+\bibitem{loshchilov2019} I. Loshchilov and F. Hutter. Decoupled weight decay regularization. In \emph{Proc.\ ICLR}, 2019.
+\bibitem{loshchilov2017} I. Loshchilov and F. Hutter. SGDR: Stochastic gradient descent with warm restarts. In \emph{Proc.\ ICLR}, 2017.
+\bibitem{szegedy2016} C. Szegedy, V. Vanhoucke, S. Ioffe, J. Shlens, and Z. Wojna. Rethinking the Inception architecture for computer vision. In \emph{Proc.\ CVPR}, pages 2818--2826, 2016.
+\bibitem{selvaraju2017} R. R. Selvaraju, M. Cogswell, A. Das, R. Vedantam, D. Parikh, and D. Batra. Grad-CAM: Visual explanations from deep networks via gradient-based localization. In \emph{Proc.\ ICCV}, pages 618--626, 2017.
+\bibitem{kaufman2012} S. Kaufman, S. Rosset, C. Perlich, and O. Stitelman. Leakage in data mining: Formulation, detection, and avoidance. \emph{ACM Trans.\ Knowledge Discovery from Data}, 6(4):1--21, 2012.
+\bibitem{kapoor2023} S. Kapoor and A. Narayanan. Leakage and the reproducibility crisis in machine-learning-based science. \emph{Patterns}, 4(9):100804, 2023.
+\bibitem{bouthillier2021} X. Bouthillier et al. Accounting for variance in machine learning benchmarks. In \emph{Proc.\ Machine Learning and Systems (MLSys)}, volume~3, 2021.
+\bibitem{efron1993} B. Efron and R. J. Tibshirani. \emph{An Introduction to the Bootstrap}. Chapman \& Hall, 1993.
+\bibitem{torralba2011} A. Torralba and A. A. Efros. Unbiased look at dataset bias. In \emph{Proc.\ CVPR}, pages 1521--1528, 2011.
+\end{thebibliography}
+}
+
+%==========================================================================
+\clearpage
+\appendix
+
+\section{Data details}
+\label{app:data}
+
+\begin{table}[h]
+\caption{CarDD damage boxes by type and split, and severity images removed by the audit.}
+\centering
+\small
+\begin{tabular}{@{}lrrrrrrr@{}}
+\toprule
+CarDD split & Dent & Scratch & Crack & Glass shatter & Lamp broken & Tire flat & All \\
+\midrule
+Training (2,816 images) & 1,806 & 2,560 & 651 & 475 & 494 & 225 & 6,211 \\
+Validation (810) & 501 & 728 & 177 & 135 & 141 & 62 & 1,744 \\
+Test (374) & 236 & 307 & 70 & 71 & 69 & 32 & 785 \\
+\bottomrule
+\end{tabular}
+\\[8pt]
+\begin{tabularx}{\linewidth}{@{}L r L@{}}
+\toprule
+Severity audit issue & Removed & Rule \\
+\midrule
+Duplicates within a split & 16 & Keep one copy \\
+Duplicates across splits & 9 & Keep the training copy \\
+Same image with conflicting labels & 4 & Remove all copies \\
+Validation or test image that is also in CarDD & 27 & Remove; the detector is trained on CarDD \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.9\linewidth]{audit_cross_split.png}
+\caption{Examples of severity images found in more than one split; the later-split copy was removed.}
+\end{figure}
+
+\FloatBarrier
+\section{Detector details}
+\label{app:six}
+
+
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.5\linewidth]{six_class_confusion_val.png}
+\caption{Normalized confusion matrix of the six-class YOLO11s on CarDD validation (columns are true types). Most errors are missed damage or boxes on background, not confusion between types.}
+\end{figure}
+
+\FloatBarrier
+\section{Severity errors}
+\label{app:err}
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.85\linewidth]{test_confusion.png}
+\caption{Test confusion matrices summed over three seeds (left: whole image; right: localized).}
+\label{fig:conf}
+\end{figure}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.85\linewidth]{moderate_errors.png}
+\caption{Misclassified moderate test images with the YOLO11s boxes and both systems' predictions. Several labels are debatable, and the boxes often miss part of the damage.}
+\label{fig:moderr}
+\end{figure}
+
+
+\FloatBarrier
+\section{Reproducibility and demonstration}
+\label{app:repro}
+
+The project uses Python with PyTorch 2.13, torchvision 0.28 and Ultralytics 8.4.184 on an Apple M5 laptop (MPS); training YOLO11s took about 7.9 hours and each ResNet50 run 2--7 minutes. Each step is a script in \texttt{src/}; every run writes a time-stamped folder in \texttt{outputs/experiments/} with its configuration, SHA-256 hashes of inputs and checkpoints, metrics and figures, and earlier runs are never overwritten. The frozen configuration \texttt{final\_configs.json} (written 2026-11-22 20:22 UTC, before the final test) records the detector checkpoint, threshold 0.40, the crop folder, the six severity runs, both measures and the bootstrap settings.
+
+\textbf{Reproducing the final result.} \texttt{python3 src/bootstrap\_final\_test.py} re-scores the six frozen classifiers on the 245 test images, asserts that each reproduces its saved macro-F1 exactly (0.6198, 0.5791, 0.5488 whole; 0.5767, 0.5544, 0.5720 localized), and recomputes $\Delta F1=-0.0149$ $[-0.0606,+0.0304]$ and $\Delta R_{\text{moderate}}=-0.0116$ $[-0.0941,+0.0667]$ in about 30 seconds; its output files are byte-identical to the saved ones.
+
+\textbf{Demonstration dashboard.} A local Flask application (\texttt{webapp/}) runs the frozen detector and both severity classifiers side by side on an uploaded image (the crop is built exactly as in the experiments), optionally shows the six-class detector's damage types, and presents every saved result, the metric definitions and the pipeline. CarDD and the severity images are not redistributed; the audit manifest lists every image used.
+
+\end{document}
